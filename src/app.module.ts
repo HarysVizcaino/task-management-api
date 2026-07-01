@@ -1,8 +1,7 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { RequestUserMiddleware } from './common/auth/request-user.middleware';
 import { buildDataSourceOptions } from './database/data-source';
 import { UsersModule } from './users/users.module';
 
@@ -17,7 +16,12 @@ import { UsersModule } from './users/users.module';
     }),
     UsersModule,
   ],
-  controllers: [AppController],
-  providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer
+      .apply(RequestUserMiddleware)
+      .exclude('health', 'health/ready')
+      .forRoutes('{*splat}');
+  }
+}
