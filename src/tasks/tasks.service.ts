@@ -23,6 +23,7 @@ import { UsersService } from '../users/users.service';
 import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
 import { Task } from './entities/task.entity';
 import { TaskEvent } from './entities/task-event.entity';
 import { TaskStatus } from './enums/task-status.enum';
@@ -191,4 +192,57 @@ export class TasksService {
       notification: toNotificationResponse(settled),
     };
   }
+
+  async updateStatus(
+    taskId: string,
+    dto: UpdateTaskStatusDto,
+    actor: User,
+  ): Promise<TaskStatusResponse> {
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const task = await manager.findOne(Task, { where: { id: taskId } });
+      if (!task) {
+        throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+      }
+
+      if (task.version !== dto.expectedVersion) {
+        throw DomainError.conflict(
+          ErrorCode.CONCURRENT_UPDATE,
+          'Task was modified by another request; reload and retry',
+        );
+      }
+
+      const event = task.changeStatus(dto.status, actor);
+
+      try {
+        await manager.save(task);
+      } catch (error) {
+        if (error instanceof OptimisticLockVersionMismatchError) {
+          throw DomainError.conflict(
+            ErrorCode.CONCURRENT_UPDATE,
+            'Task was modified by another request; reload and retry',
+          );
+        }
+        throw error;
+      }
+      await manager.save(event);
+
+      return {
+        id: task.id,
+        status: task.status,
+        version: task.version,
+        updatedAt: task.updatedAt,
+      };
+    });
+  }
+}
+
+export interface TaskStatusResponse {
+  id: string;
+  status: TaskStatus;
+  version: number;
+  updatedAt: Date;
 }

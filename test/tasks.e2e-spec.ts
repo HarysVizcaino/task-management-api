@@ -347,4 +347,140 @@ describe('Tasks (e2e)', () => {
         );
       });
   });
+
+  const assignToWorker = async (taskId: string): Promise<number> => {
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+    return res.body.task.version;
+  };
+
+  it('assigned worker advances ASSIGNED -> IN_PROGRESS -> 200 with incremented version', async () => {
+    const taskId = await createTask('Advance to in progress');
+    const version = await assignToWorker(taskId);
+
+    const res = await request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: version })
+      .expect(200);
+
+    expect(res.body.id).toBe(taskId);
+    expect(res.body.status).toBe('IN_PROGRESS');
+    expect(res.body.version).toBe(version + 1);
+    expect(res.body.updatedAt).toBeDefined();
+  });
+
+  it('assigned worker completes IN_PROGRESS -> COMPLETED -> 200 and sets completedAt', async () => {
+    const taskId = await createTask('Advance to completed');
+    const assignedVersion = await assignToWorker(taskId);
+
+    const started = await request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: assignedVersion })
+      .expect(200);
+
+    const completed = await request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'COMPLETED', expectedVersion: started.body.version })
+      .expect(200);
+
+    expect(completed.body.status).toBe('COMPLETED');
+
+    const persisted = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+    expect(persisted.completedAt).toBeInstanceOf(Date);
+  });
+
+  it('worker backward move IN_PROGRESS -> ASSIGNED -> 409 INVALID_STATUS_TRANSITION', async () => {
+    const taskId = await createTask('Backward move');
+    const assignedVersion = await assignToWorker(taskId);
+
+    const started = await request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: assignedVersion })
+      .expect(200);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'ASSIGNED', expectedVersion: started.body.version })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('INVALID_STATUS_TRANSITION');
+      });
+  });
+
+  it('manager cannot set status -> 403 FORBIDDEN_ROLE', async () => {
+    const taskId = await createTask('Manager sets status');
+    const version = await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: version })
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it("another worker advancing someone else's task -> 403 FORBIDDEN_ROLE", async () => {
+    const taskId = await createTask('Other worker status');
+    const version = await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_2_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: version })
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it('status update missing expectedVersion -> 400', async () => {
+    const taskId = await createTask('Status missing version');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'IN_PROGRESS' })
+      .expect(400);
+  });
+
+  it('status update with stale expectedVersion -> 409 CONCURRENT_UPDATE', async () => {
+    const taskId = await createTask('Status stale version');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'IN_PROGRESS', expectedVersion: 1 })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('CONCURRENT_UPDATE');
+      });
+  });
+
+  it('worker attempts ASSIGNED -> COMPLETED skip -> 409 INVALID_STATUS_TRANSITION', async () => {
+    const taskId = await createTask('Skip to completed');
+    const version = await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status: 'COMPLETED', expectedVersion: version })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('INVALID_STATUS_TRANSITION');
+      });
+  });
 });
