@@ -1,0 +1,94 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { DomainError } from '../common/errors/domain-error';
+import {
+  buildPaginationMeta,
+  PaginatedResponse,
+} from '../common/pagination/paginated-response';
+import { User } from '../users/entities/user.entity';
+import { CreateTaskDto } from './dto/create-task.dto';
+import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { Task } from './entities/task.entity';
+import { TaskEvent } from './entities/task-event.entity';
+import { TaskStatus } from './enums/task-status.enum';
+import { TaskPermissionPolicy } from './services/task-permission.policy';
+import { TaskResponse, toTaskResponse } from './task.mapper';
+
+@Injectable()
+export class TasksService {
+  constructor(
+    @InjectRepository(Task) private readonly tasks: Repository<Task>,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async create(dto: CreateTaskDto, actor: User): Promise<TaskResponse> {
+    TaskPermissionPolicy.assertCanCreateTask(actor);
+
+    const task = await this.dataSource.transaction(async (manager) => {
+      const created = manager.create(Task, {
+        title: dto.title,
+        description: dto.description ?? null,
+        status: TaskStatus.UNASSIGNED,
+        creatorId: actor.id,
+        assigneeId: null,
+        assignedAt: null,
+        completedAt: null,
+      });
+      const saved = await manager.save(created);
+      await manager.save(TaskEvent.created(saved, actor));
+      return saved;
+    });
+
+    const withRelations = await this.tasks.findOneOrFail({
+      where: { id: task.id },
+      relations: { creator: true, assignee: true },
+    });
+    return toTaskResponse(withRelations);
+  }
+
+  async list(
+    query: ListTasksQueryDto,
+    actor: User,
+  ): Promise<PaginatedResponse<TaskResponse>> {
+    let assigneeId = query.assigneeId;
+
+    if (!actor.isManager()) {
+      if (assigneeId && assigneeId !== actor.id) {
+        throw DomainError.forbidden('Workers can only list their own tasks');
+      }
+      assigneeId = actor.id;
+    }
+
+    const qb = this.tasks
+      .createQueryBuilder('task')
+      .leftJoinAndSelect('task.creator', 'creator')
+      .leftJoinAndSelect('task.assignee', 'assignee');
+
+    if (query.status) {
+      qb.andWhere('task.status = :status', { status: query.status });
+    }
+    if (assigneeId) {
+      qb.andWhere('task.assigneeId = :assigneeId', { assigneeId });
+    }
+    if (query.creatorId) {
+      qb.andWhere('task.creatorId = :creatorId', {
+        creatorId: query.creatorId,
+      });
+    }
+
+    qb.orderBy(
+      `task.${query.sortBy}`,
+      query.sortOrder === 'asc' ? 'ASC' : 'DESC',
+    )
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit);
+
+    const [rows, totalItems] = await qb.getManyAndCount();
+
+    return {
+      data: rows.map(toTaskResponse),
+      meta: buildPaginationMeta(query.page, query.limit, totalItems),
+    };
+  }
+}

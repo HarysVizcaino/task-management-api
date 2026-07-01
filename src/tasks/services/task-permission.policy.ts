@@ -18,4 +18,10 @@ export class TaskPermissionPolicy {
       throw DomainError.forbidden('Only managers can list every task');
     }
   }
+
+  static assertCanCreateTask(user: User): void {
+    if (!user.isManager()) {
+      throw DomainError.forbidden('Only managers can create tasks');
+    }
+  }
 }

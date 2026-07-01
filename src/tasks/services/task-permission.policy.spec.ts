@@ -67,4 +67,23 @@ describe('TaskPermissionPolicy', () => {
       throw new Error('Expected DomainError FORBIDDEN_ROLE');
     });
   });
+
+  describe('assertCanCreateTask', () => {
+    it('allows a manager', () => {
+      expect(() =>
+        TaskPermissionPolicy.assertCanCreateTask(manager),
+      ).not.toThrow();
+    });
+
+    it('forbids a worker (403 FORBIDDEN_ROLE)', () => {
+      try {
+        TaskPermissionPolicy.assertCanCreateTask(worker);
+      } catch (err) {
+        expect((err as DomainError).code).toBe(ErrorCode.FORBIDDEN_ROLE);
+        expect((err as DomainError).getStatus()).toBe(403);
+        return;
+      }
+      throw new Error('Expected DomainError FORBIDDEN_ROLE');
+    });
+  });
 });
