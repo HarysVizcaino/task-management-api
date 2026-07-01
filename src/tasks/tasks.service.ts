@@ -23,6 +23,7 @@ import { UsersService } from '../users/users.service';
 import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { ReopenTaskDto } from './dto/reopen-task.dto';
 import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
 import { Task } from './entities/task.entity';
 import { TaskEvent } from './entities/task-event.entity';
@@ -237,6 +238,53 @@ export class TasksService {
         updatedAt: task.updatedAt,
       };
     });
+  }
+
+  async reopen(
+    taskId: string,
+    dto: ReopenTaskDto,
+    actor: User,
+  ): Promise<TaskResponse> {
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    const savedId = await this.dataSource.transaction(async (manager) => {
+      const task = await manager.findOne(Task, { where: { id: taskId } });
+      if (!task) {
+        throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+      }
+
+      if (task.version !== dto.expectedVersion) {
+        throw DomainError.conflict(
+          ErrorCode.CONCURRENT_UPDATE,
+          'Task was modified by another request; reload and retry',
+        );
+      }
+
+      const event = task.reopen(actor, dto.reason);
+
+      try {
+        await manager.save(task);
+      } catch (error) {
+        if (error instanceof OptimisticLockVersionMismatchError) {
+          throw DomainError.conflict(
+            ErrorCode.CONCURRENT_UPDATE,
+            'Task was modified by another request; reload and retry',
+          );
+        }
+        throw error;
+      }
+      await manager.save(event);
+
+      return task.id;
+    });
+
+    const withRelations = await this.tasks.findOneOrFail({
+      where: { id: savedId },
+      relations: { creator: true, assignee: true },
+    });
+    return toTaskResponse(withRelations);
   }
 }
 

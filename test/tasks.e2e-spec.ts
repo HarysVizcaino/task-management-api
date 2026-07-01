@@ -483,4 +483,144 @@ describe('Tasks (e2e)', () => {
         expect(res.body.error.code).toBe('INVALID_STATUS_TRANSITION');
       });
   });
+
+  const advanceStatus = async (
+    taskId: string,
+    status: string,
+    expectedVersion: number,
+  ): Promise<number> => {
+    const res = await request(app.getHttpServer())
+      .patch(`/api/v1/tasks/${taskId}/status`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ status, expectedVersion })
+      .expect(200);
+    return res.body.version;
+  };
+
+  const driveToInProgress = async (title: string): Promise<string> => {
+    const taskId = await createTask(title);
+    const assignedVersion = await assignToWorker(taskId);
+    await advanceStatus(taskId, 'IN_PROGRESS', assignedVersion);
+    return taskId;
+  };
+
+  it('manager reopens a COMPLETED task with a reason -> 200 ASSIGNED, completedAt cleared, REOPENED event has reason', async () => {
+    const taskId = await createTask('Reopen from completed');
+    const assignedVersion = await assignToWorker(taskId);
+    const inProgressVersion = await advanceStatus(
+      taskId,
+      'IN_PROGRESS',
+      assignedVersion,
+    );
+    const completedVersion = await advanceStatus(
+      taskId,
+      'COMPLETED',
+      inProgressVersion,
+    );
+
+    const reason = 'Measurements were incorrect; redo the roof capture';
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ reason, expectedVersion: completedVersion })
+      .expect(200);
+
+    expect(res.body.status).toBe('ASSIGNED');
+    expect(res.body.completedAt).toBeNull();
+    expect(res.body.assignee.id).toBe(WORKER_ID);
+    expect(res.body.version).toBe(completedVersion + 1);
+
+    const persisted = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+    expect(persisted.completedAt).toBeNull();
+    expect(persisted.status).toBe(TaskStatus.ASSIGNED);
+
+    const events = await dataSource.getRepository(TaskEvent).find({
+      where: { taskId, type: TaskEventType.REOPENED },
+    });
+    expect(events.length).toBe(1);
+    expect(events[0].metadata).toMatchObject({ reason });
+  });
+
+  it('manager reopens an IN_PROGRESS task with a reason -> 200 ASSIGNED', async () => {
+    const taskId = await driveToInProgress('Reopen from in progress');
+
+    const current = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ reason: 'Needs rework', expectedVersion: current.version })
+      .expect(200);
+
+    expect(res.body.status).toBe('ASSIGNED');
+    expect(res.body.assignee.id).toBe(WORKER_ID);
+  });
+
+  it('worker attempts reopen -> 403 FORBIDDEN_ROLE', async () => {
+    const taskId = await driveToInProgress('Worker reopen forbidden');
+
+    const current = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ reason: 'let me redo it', expectedVersion: current.version })
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it('reopen without a reason -> 400', async () => {
+    const taskId = await driveToInProgress('Reopen missing reason');
+
+    const current = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ expectedVersion: current.version })
+      .expect(400);
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ reason: '', expectedVersion: current.version })
+      .expect(400);
+  });
+
+  it('reopen an ASSIGNED task (nothing to reopen) -> 409 NOTHING_TO_REOPEN', async () => {
+    const taskId = await createTask('Reopen assigned');
+    const assignedVersion = await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ reason: 'no-op', expectedVersion: assignedVersion })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('NOTHING_TO_REOPEN');
+      });
+  });
+
+  it('reopen with a stale expectedVersion -> 409 CONCURRENT_UPDATE', async () => {
+    const taskId = await driveToInProgress('Reopen stale version');
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/reopen`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ reason: 'stale', expectedVersion: 1 })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('CONCURRENT_UPDATE');
+      });
+  });
 });

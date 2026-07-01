@@ -14,6 +14,7 @@ import { User } from '../users/entities/user.entity';
 import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { ReopenTaskDto } from './dto/reopen-task.dto';
 import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
 import { TasksService } from './tasks.service';
 
@@ -50,5 +51,15 @@ export class TasksController {
     @CurrentUser() user: User,
   ) {
     return this.tasks.updateStatus(taskId, dto, user);
+  }
+
+  @Post(':taskId/reopen')
+  @HttpCode(HttpStatus.OK)
+  reopen(
+    @Param('taskId') taskId: string,
+    @Body() dto: ReopenTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.tasks.reopen(taskId, dto, user);
   }
 }
