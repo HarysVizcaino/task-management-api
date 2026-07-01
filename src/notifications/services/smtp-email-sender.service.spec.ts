@@ -31,10 +31,13 @@ describe('SmtpEmailSender', () => {
   let sendMail: jest.Mock;
   const createTransportMock = createTransport as jest.Mock;
 
+  let verify: jest.Mock;
+
   beforeEach(() => {
     sendMail = jest.fn().mockResolvedValue({ messageId: 'abc-123' });
+    verify = jest.fn().mockResolvedValue(true);
     createTransportMock.mockReset();
-    createTransportMock.mockReturnValue({ sendMail });
+    createTransportMock.mockReturnValue({ sendMail, verify });
   });
 
   it('omits auth when SMTP_USER is empty', () => {
@@ -89,5 +92,18 @@ describe('SmtpEmailSender', () => {
     await expect(sender.sendAssignmentEmail(input)).rejects.toThrow(
       'SMTP down',
     );
+  });
+
+  it('verify returns true when transport verify succeeds', async () => {
+    const sender = new SmtpEmailSender(buildConfigService());
+
+    await expect(sender.verify()).resolves.toBe(true);
+  });
+
+  it('verify returns false when transport verify rejects', async () => {
+    verify.mockRejectedValue(new Error('connection refused'));
+    const sender = new SmtpEmailSender(buildConfigService());
+
+    await expect(sender.verify()).resolves.toBe(false);
   });
 });

@@ -50,4 +50,8 @@ describe('InMemoryEmailSender', () => {
     expect(result.messageId).toBe('in-memory-1');
     expect(sender.sent).toHaveLength(1);
   });
+
+  it('always verifies as up', async () => {
+    await expect(sender.verify()).resolves.toBe(true);
+  });
 });

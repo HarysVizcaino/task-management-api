@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RequestUserMiddleware } from './common/auth/request-user.middleware';
 import { buildDataSourceOptions } from './database/data-source';
+import { HealthModule } from './health/health.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { TasksModule } from './tasks/tasks.module';
 import { UsersModule } from './users/users.module';
@@ -19,6 +20,7 @@ import { UsersModule } from './users/users.module';
     UsersModule,
     TasksModule,
     NotificationsModule,
+    HealthModule,
   ],
 })
 export class AppModule implements NestModule {

@@ -41,4 +41,13 @@ export class SmtpEmailSender implements EmailSender {
 
     return { messageId: info.messageId };
   }
+
+  async verify(): Promise<boolean> {
+    try {
+      await this.transport.verify();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 }

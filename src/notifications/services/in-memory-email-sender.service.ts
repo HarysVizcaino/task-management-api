@@ -21,4 +21,8 @@ export class InMemoryEmailSender implements EmailSender {
     this.sent.push(input);
     return { messageId: `in-memory-${this.sent.length}` };
   }
+
+  async verify(): Promise<boolean> {
+    return true;
+  }
 }
