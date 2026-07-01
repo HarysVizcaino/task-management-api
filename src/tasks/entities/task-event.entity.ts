@@ -50,4 +50,70 @@ export class TaskEvent {
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
+
+  private static base(task: Task, actor: User, type: TaskEventType): TaskEvent {
+    const event = new TaskEvent();
+    event.taskId = task.id;
+    event.actorId = actor.id;
+    event.type = type;
+    return event;
+  }
+
+  static created(task: Task, actor: User): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.CREATED);
+    event.toStatus = task.status;
+    return event;
+  }
+
+  static assigned(task: Task, actor: User, toAssigneeId: string): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.ASSIGNED);
+    event.toStatus = TaskStatus.ASSIGNED;
+    event.toAssigneeId = toAssigneeId;
+    return event;
+  }
+
+  static reassigned(
+    task: Task,
+    actor: User,
+    fromAssigneeId: string,
+    toAssigneeId: string,
+  ): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.REASSIGNED);
+    event.toStatus = TaskStatus.ASSIGNED;
+    event.fromAssigneeId = fromAssigneeId;
+    event.toAssigneeId = toAssigneeId;
+    return event;
+  }
+
+  static statusChanged(
+    task: Task,
+    actor: User,
+    fromStatus: TaskStatus,
+    toStatus: TaskStatus,
+  ): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.STATUS_CHANGED);
+    event.fromStatus = fromStatus;
+    event.toStatus = toStatus;
+    return event;
+  }
+
+  static completed(task: Task, actor: User, fromStatus: TaskStatus): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.COMPLETED);
+    event.fromStatus = fromStatus;
+    event.toStatus = TaskStatus.COMPLETED;
+    return event;
+  }
+
+  static reopened(
+    task: Task,
+    actor: User,
+    fromStatus: TaskStatus,
+    reason: string,
+  ): TaskEvent {
+    const event = this.base(task, actor, TaskEventType.REOPENED);
+    event.fromStatus = fromStatus;
+    event.toStatus = TaskStatus.ASSIGNED;
+    event.metadata = { reason };
+    return event;
+  }
 }
