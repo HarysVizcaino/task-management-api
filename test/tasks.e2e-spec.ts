@@ -796,4 +796,126 @@ describe('Tasks (e2e)', () => {
         expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
       });
   });
+
+  const assignWithFailedNotification = async (
+    title: string,
+  ): Promise<{ taskId: string; notificationId: string }> => {
+    const taskId = await createTask(title);
+    emailSender.failNext = true;
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+
+    expect(res.body.notification.status).toBe('FAILED');
+    return { taskId, notificationId: res.body.notification.id };
+  };
+
+  it('manager resends a FAILED notification -> 200 SENT, records a send', async () => {
+    const { taskId, notificationId } = await assignWithFailedNotification(
+      'Resend failed notification',
+    );
+    emailSender.failNext = false;
+    const before = emailSender.sent.length;
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/notifications/${notificationId}/resend`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(200);
+
+    expect(res.body.notification.status).toBe('SENT');
+    expect(res.body.notification.providerMessageId).toBeDefined();
+    expect(res.body.notification.sentAt).toBeDefined();
+    expect(emailSender.sent.length).toBe(before + 1);
+    expect(emailSender.sent[emailSender.sent.length - 1].to).toBe(
+      'noah.worker@example.com',
+    );
+  });
+
+  it('resending an already SENT notification -> 409 NOTIFICATION_ALREADY_SENT', async () => {
+    const { taskId, notificationId } = await assignWithFailedNotification(
+      'Resend already sent',
+    );
+    emailSender.failNext = false;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/notifications/${notificationId}/resend`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(200);
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/notifications/${notificationId}/resend`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('NOTIFICATION_ALREADY_SENT');
+      });
+  });
+
+  it('resend that fails again -> 502 EMAIL_DELIVERY_FAILED, notification stays FAILED', async () => {
+    const { taskId, notificationId } =
+      await assignWithFailedNotification('Resend fails again');
+    emailSender.failNext = true;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/notifications/${notificationId}/resend`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(502)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('EMAIL_DELIVERY_FAILED');
+      });
+
+    const persisted = await dataSource
+      .getRepository(AssignmentNotification)
+      .findOneOrFail({ where: { id: notificationId } });
+    expect(persisted.status).toBe(NotificationStatus.FAILED);
+    expect(persisted.failureReason).toBeTruthy();
+  });
+
+  it('resend a non-existent notification id -> 404 NOTIFICATION_NOT_FOUND', async () => {
+    const taskId = await createTask('Resend missing notification');
+
+    return request(app.getHttpServer())
+      .post(
+        `/api/v1/tasks/${taskId}/notifications/99999999-9999-9999-9999-999999999999/resend`,
+      )
+      .set('X-User-Id', MANAGER_ID)
+      .expect(404)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('NOTIFICATION_NOT_FOUND');
+      });
+  });
+
+  it('resend a notification that belongs to a different task -> 404 NOTIFICATION_NOT_FOUND', async () => {
+    const { notificationId } = await assignWithFailedNotification(
+      'Resend notification owner',
+    );
+    const otherTaskId = await createTask('Resend notification other task');
+
+    return request(app.getHttpServer())
+      .post(
+        `/api/v1/tasks/${otherTaskId}/notifications/${notificationId}/resend`,
+      )
+      .set('X-User-Id', MANAGER_ID)
+      .expect(404)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('NOTIFICATION_NOT_FOUND');
+      });
+  });
+
+  it('worker attempts resend -> 403 FORBIDDEN_ROLE', async () => {
+    const { taskId, notificationId } = await assignWithFailedNotification(
+      'Resend worker forbidden',
+    );
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/notifications/${notificationId}/resend`)
+      .set('X-User-Id', WORKER_ID)
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
 });

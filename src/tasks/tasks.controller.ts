@@ -54,6 +54,16 @@ export class TasksController {
     return this.tasks.getNotifications(taskId, user);
   }
 
+  @Post(':taskId/notifications/:notificationId/resend')
+  @HttpCode(HttpStatus.OK)
+  resendNotification(
+    @Param('taskId') taskId: string,
+    @Param('notificationId') notificationId: string,
+    @CurrentUser() user: User,
+  ) {
+    return this.tasks.resendNotification(taskId, notificationId, user);
+  }
+
   @Post(':taskId/assignment')
   @HttpCode(HttpStatus.OK)
   assign(

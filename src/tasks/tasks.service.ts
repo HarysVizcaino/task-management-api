@@ -406,6 +406,68 @@ export class TasksService {
     });
     return toTaskResponse(withRelations);
   }
+
+  async resendNotification(
+    taskId: string,
+    notificationId: string,
+    actor: User,
+  ): Promise<{ notification: NotificationResponse }> {
+    TaskPermissionPolicy.assertCanListAllTasks(actor);
+
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+    if (!UUID_FORMAT.test(notificationId)) {
+      throw DomainError.notFound(
+        ErrorCode.NOTIFICATION_NOT_FOUND,
+        'Notification not found',
+      );
+    }
+
+    const task = await this.tasks.findOne({ where: { id: taskId } });
+    if (!task) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    const notification = await this.notifications.findOne({
+      where: { id: notificationId, taskId },
+    });
+    if (!notification) {
+      throw DomainError.notFound(
+        ErrorCode.NOTIFICATION_NOT_FOUND,
+        'Notification not found',
+      );
+    }
+
+    if (notification.status === NotificationStatus.SENT) {
+      throw DomainError.conflict(
+        ErrorCode.NOTIFICATION_ALREADY_SENT,
+        'Notification was already delivered',
+      );
+    }
+
+    const assignee = await this.users.findById(notification.assigneeId);
+    if (!assignee) {
+      throw DomainError.notFound(ErrorCode.USER_NOT_FOUND, 'User not found');
+    }
+
+    const settled = await this.notificationService.dispatch(notification, {
+      to: notification.recipientEmail,
+      assigneeName: assignee.name,
+      taskId: task.id,
+      taskTitle: task.title,
+      assignedByName: actor.name,
+    });
+
+    if (settled.status === NotificationStatus.FAILED) {
+      throw DomainError.badGateway(
+        ErrorCode.EMAIL_DELIVERY_FAILED,
+        'Notification delivery failed; the failure was recorded',
+      );
+    }
+
+    return { notification: toNotificationResponse(settled) };
+  }
 }
 
 export interface TaskStatusResponse {

@@ -46,4 +46,12 @@ export class DomainError extends HttpException {
   ): DomainError {
     return new DomainError(code, message, HttpStatus.BAD_REQUEST, details);
   }
+
+  static badGateway(
+    code: ErrorCode,
+    message: string,
+    details?: Record<string, unknown>,
+  ): DomainError {
+    return new DomainError(code, message, HttpStatus.BAD_GATEWAY, details);
+  }
 }
