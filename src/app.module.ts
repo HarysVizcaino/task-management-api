@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RequestUserMiddleware } from './common/auth/request-user.middleware';
 import { buildDataSourceOptions } from './database/data-source';
+import { TasksModule } from './tasks/tasks.module';
 import { UsersModule } from './users/users.module';
 
 @Module({
@@ -15,6 +16,7 @@ import { UsersModule } from './users/users.module';
       }),
     }),
     UsersModule,
+    TasksModule,
   ],
 })
 export class AppModule implements NestModule {
