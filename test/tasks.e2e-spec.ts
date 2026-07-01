@@ -1,21 +1,35 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
+import { TaskEvent } from './../src/tasks/entities/task-event.entity';
 import { Task } from './../src/tasks/entities/task.entity';
+import { TaskEventType } from './../src/tasks/enums/task-event-type.enum';
 import { TaskStatus } from './../src/tasks/enums/task-status.enum';
 import { User } from './../src/users/entities/user.entity';
 import { UserRole } from './../src/users/enums/user-role.enum';
 
 const MANAGER_ID = '11111111-1111-1111-1111-111111111111';
 const WORKER_ID = '22222222-2222-2222-2222-222222222222';
+const WORKER_2_ID = '33333333-3333-3333-3333-333333333333';
 
 describe('Tasks (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let workerTaskId: string;
+  const createdTaskIds: string[] = [];
+
+  const createTask = async (title: string): Promise<string> => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/tasks')
+      .set('X-User-Id', MANAGER_ID)
+      .send({ title })
+      .expect(201);
+    createdTaskIds.push(res.body.id);
+    return res.body.id;
+  };
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -52,6 +66,13 @@ describe('Tasks (e2e)', () => {
           role: UserRole.WORKER,
           isActive: true,
         },
+        {
+          id: WORKER_2_ID,
+          name: 'Willa Worker',
+          email: 'willa.worker@example.com',
+          role: UserRole.WORKER,
+          isActive: true,
+        },
       ],
       ['id'],
     );
@@ -70,7 +91,11 @@ describe('Tasks (e2e)', () => {
   });
 
   afterAll(async () => {
-    await dataSource.getRepository(Task).delete({ id: workerTaskId });
+    const allTaskIds = [workerTaskId, ...createdTaskIds];
+    await dataSource
+      .getRepository(TaskEvent)
+      .delete({ taskId: In(allTaskIds) });
+    await dataSource.getRepository(Task).delete({ id: In(allTaskIds) });
     await app.close();
   });
 
@@ -145,6 +170,132 @@ describe('Tasks (e2e)', () => {
       .expect(403)
       .expect((res) => {
         expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it('manager assigns an UNASSIGNED task to a worker -> 200 ASSIGNED', async () => {
+    const taskId = await createTask('Assignable task');
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+
+    expect(res.body.task.status).toBe('ASSIGNED');
+    expect(res.body.task.assignee.id).toBe(WORKER_ID);
+    expect(res.body.task.version).toBe(2);
+
+    const events = await dataSource.getRepository(TaskEvent).find({
+      where: { taskId, type: TaskEventType.ASSIGNED },
+    });
+    expect(events.length).toBe(1);
+    expect(events[0].toAssigneeId).toBe(WORKER_ID);
+  });
+
+  it('worker cannot assign -> 403 FORBIDDEN_ROLE', async () => {
+    const taskId = await createTask('Worker cannot assign');
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', WORKER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it('assign to a non-worker -> 409 ASSIGNEE_MUST_BE_WORKER', async () => {
+    const taskId = await createTask('Assign to manager');
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: MANAGER_ID, expectedVersion: 1 })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('ASSIGNEE_MUST_BE_WORKER');
+      });
+  });
+
+  it('missing expectedVersion -> 400', async () => {
+    const taskId = await createTask('Missing expectedVersion');
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID })
+      .expect(400);
+  });
+
+  it('stale expectedVersion -> 409 CONCURRENT_UPDATE', async () => {
+    const taskId = await createTask('Stale version');
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_2_ID, expectedVersion: 1 })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('CONCURRENT_UPDATE');
+      });
+  });
+
+  it('reassign an ASSIGNED task to a different worker -> 200 REASSIGNED', async () => {
+    const taskId = await createTask('Reassignable task');
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_2_ID, expectedVersion: 2 })
+      .expect(200);
+
+    expect(res.body.task.assignee.id).toBe(WORKER_2_ID);
+    expect(res.body.task.version).toBe(3);
+
+    const events = await dataSource.getRepository(TaskEvent).find({
+      where: { taskId, type: TaskEventType.REASSIGNED },
+    });
+    expect(events.length).toBe(1);
+    expect(events[0].fromAssigneeId).toBe(WORKER_ID);
+    expect(events[0].toAssigneeId).toBe(WORKER_2_ID);
+  });
+
+  it('assigning an IN_PROGRESS task -> 409 TASK_IN_PROGRESS_CANNOT_BE_REASSIGNED', async () => {
+    const seeded = await dataSource.getRepository(Task).save(
+      dataSource.getRepository(Task).create({
+        title: 'In progress task',
+        description: null,
+        status: TaskStatus.IN_PROGRESS,
+        creatorId: MANAGER_ID,
+        assigneeId: WORKER_ID,
+        assignedAt: new Date(),
+      }),
+    );
+    createdTaskIds.push(seeded.id);
+
+    return request(app.getHttpServer())
+      .post(`/api/v1/tasks/${seeded.id}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_2_ID, expectedVersion: seeded.version })
+      .expect(409)
+      .expect((res) => {
+        expect(res.body.error.code).toBe(
+          'TASK_IN_PROGRESS_CANNOT_BE_REASSIGNED',
+        );
       });
   });
 });

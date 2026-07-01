@@ -4,11 +4,13 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Query,
 } from '@nestjs/common';
 import { CurrentUser } from '../common/auth/current-user.decorator';
 import { User } from '../users/entities/user.entity';
+import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
 import { TasksService } from './tasks.service';
@@ -26,5 +28,15 @@ export class TasksController {
   @Get()
   list(@Query() query: ListTasksQueryDto, @CurrentUser() user: User) {
     return this.tasks.list(query, user);
+  }
+
+  @Post(':taskId/assignment')
+  @HttpCode(HttpStatus.OK)
+  assign(
+    @Param('taskId') taskId: string,
+    @Body() dto: AssignTaskDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.tasks.assign(taskId, dto, user);
   }
 }

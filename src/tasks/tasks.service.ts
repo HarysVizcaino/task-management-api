@@ -1,12 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import {
+  DataSource,
+  OptimisticLockVersionMismatchError,
+  Repository,
+} from 'typeorm';
 import { DomainError } from '../common/errors/domain-error';
+import { ErrorCode } from '../common/errors/error-code.enum';
 import {
   buildPaginationMeta,
   PaginatedResponse,
 } from '../common/pagination/paginated-response';
 import { User } from '../users/entities/user.entity';
+import { UsersService } from '../users/users.service';
+import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
 import { Task } from './entities/task.entity';
@@ -14,11 +21,13 @@ import { TaskEvent } from './entities/task-event.entity';
 import { TaskStatus } from './enums/task-status.enum';
 import { TaskPermissionPolicy } from './services/task-permission.policy';
 import { TaskResponse, toTaskResponse } from './task.mapper';
+import { UUID_FORMAT } from '../common/validation/uuid.constant';
 
 @Injectable()
 export class TasksService {
   constructor(
     @InjectRepository(Task) private readonly tasks: Repository<Task>,
+    private readonly users: UsersService,
     private readonly dataSource: DataSource,
   ) {}
 
@@ -90,5 +99,59 @@ export class TasksService {
       data: rows.map(toTaskResponse),
       meta: buildPaginationMeta(query.page, query.limit, totalItems),
     };
+  }
+
+  async assign(
+    taskId: string,
+    dto: AssignTaskDto,
+    actor: User,
+  ): Promise<{ task: TaskResponse }> {
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    TaskPermissionPolicy.assertCanAssign(actor);
+
+    const assignee = await this.users.findById(dto.assigneeId);
+    if (!assignee || !assignee.isActive) {
+      throw DomainError.notFound(ErrorCode.USER_NOT_FOUND, 'User not found');
+    }
+
+    const savedId = await this.dataSource.transaction(async (manager) => {
+      const task = await manager.findOne(Task, { where: { id: taskId } });
+      if (!task) {
+        throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+      }
+
+      if (task.version !== dto.expectedVersion) {
+        throw DomainError.conflict(
+          ErrorCode.CONCURRENT_UPDATE,
+          'Task was modified by another request; reload and retry',
+        );
+      }
+
+      const event = task.assignTo(assignee, actor);
+
+      try {
+        await manager.save(task);
+      } catch (error) {
+        if (error instanceof OptimisticLockVersionMismatchError) {
+          throw DomainError.conflict(
+            ErrorCode.CONCURRENT_UPDATE,
+            'Task was modified by another request; reload and retry',
+          );
+        }
+        throw error;
+      }
+      await manager.save(event);
+
+      return task.id;
+    });
+
+    const withRelations = await this.tasks.findOneOrFail({
+      where: { id: savedId },
+      relations: { creator: true, assignee: true },
+    });
+    return { task: toTaskResponse(withRelations) };
   }
 }
