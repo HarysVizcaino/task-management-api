@@ -61,6 +61,14 @@ npm run seed
 npm run start:dev
 ```
 
+**Shortcuts** (composite npm scripts that chain the steps above):
+
+```bash
+npm run setup   # docker up (waits for healthy) + migrate + seed  — then run `npm run start:dev`
+npm run reset   # wipe the DB volume, recreate, migrate, seed  — a clean slate
+npm run verify  # build + unit tests + e2e tests
+```
+
 - API base URL: `http://localhost:3000/api/v1`
 - Health checks (unprefixed): `http://localhost:3000/health`, `/health/ready`
 - **Mailpit web inbox: http://localhost:8025** — assignment emails land here. This is the step that confirms email is real.
