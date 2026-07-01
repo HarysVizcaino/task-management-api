@@ -623,4 +623,177 @@ describe('Tasks (e2e)', () => {
         expect(res.body.error.code).toBe('CONCURRENT_UPDATE');
       });
   });
+
+  it('worker my-queue includes their assigned in-flight tasks', async () => {
+    const taskId = await createTask('My queue task');
+    await assignToWorker(taskId);
+
+    const res = await request(app.getHttpServer())
+      .get('/api/v1/tasks/my-queue')
+      .set('X-User-Id', WORKER_ID)
+      .expect(200);
+
+    expect(Array.isArray(res.body.data)).toBe(true);
+    const ids = res.body.data.map((t: { id: string }) => t.id);
+    expect(ids).toContain(taskId);
+    for (const task of res.body.data) {
+      expect(task.assignee?.id).toBe(WORKER_ID);
+      expect(['ASSIGNED', 'IN_PROGRESS']).toContain(task.status);
+    }
+  });
+
+  it('manager calling my-queue -> 403 FORBIDDEN_ROLE', () => {
+    return request(app.getHttpServer())
+      .get('/api/v1/tasks/my-queue')
+      .set('X-User-Id', MANAGER_ID)
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
+
+  it('my-queue hides COMPLETED by default but shows it with ?status=COMPLETED', async () => {
+    const taskId = await createTask('My queue completed');
+    const assignedVersion = await assignToWorker(taskId);
+    const inProgressVersion = await advanceStatus(
+      taskId,
+      'IN_PROGRESS',
+      assignedVersion,
+    );
+    await advanceStatus(taskId, 'COMPLETED', inProgressVersion);
+
+    const defaultRes = await request(app.getHttpServer())
+      .get('/api/v1/tasks/my-queue')
+      .set('X-User-Id', WORKER_ID)
+      .expect(200);
+    const defaultIds = defaultRes.body.data.map((t: { id: string }) => t.id);
+    expect(defaultIds).not.toContain(taskId);
+
+    const completedRes = await request(app.getHttpServer())
+      .get('/api/v1/tasks/my-queue')
+      .query({ status: 'COMPLETED' })
+      .set('X-User-Id', WORKER_ID)
+      .expect(200);
+    const completedIds = completedRes.body.data.map(
+      (t: { id: string }) => t.id,
+    );
+    expect(completedIds).toContain(taskId);
+  });
+
+  it('manager gets task detail with events and notifications', async () => {
+    const taskId = await createTask('Detail task');
+    emailSender.failNext = false;
+    await assignToWorker(taskId);
+
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(200);
+
+    expect(res.body.id).toBe(taskId);
+    expect(res.body.assignee.id).toBe(WORKER_ID);
+    expect(res.body.assignee.email).toBe('noah.worker@example.com');
+    expect(res.body.version).toBeDefined();
+
+    const eventTypes = res.body.events.map((e: { type: string }) => e.type);
+    expect(eventTypes).toContain('CREATED');
+    expect(eventTypes).toContain('ASSIGNED');
+
+    expect(res.body.notifications.length).toBeGreaterThanOrEqual(1);
+    expect(res.body.notifications[0].status).toBeDefined();
+  });
+
+  it('assigned worker gets task detail -> 200', async () => {
+    const taskId = await createTask('Detail worker own');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}`)
+      .set('X-User-Id', WORKER_ID)
+      .expect(200)
+      .expect((res) => {
+        expect(res.body.id).toBe(taskId);
+      });
+  });
+
+  it("worker fetching another's task by id -> 404 TASK_NOT_FOUND", async () => {
+    const taskId = await createTask('Detail other worker');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}`)
+      .set('X-User-Id', WORKER_2_ID)
+      .expect(404)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('TASK_NOT_FOUND');
+      });
+  });
+
+  it('detail for a non-existent task id -> 404 TASK_NOT_FOUND', () => {
+    return request(app.getHttpServer())
+      .get('/api/v1/tasks/99999999-9999-9999-9999-999999999999')
+      .set('X-User-Id', MANAGER_ID)
+      .expect(404)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('TASK_NOT_FOUND');
+      });
+  });
+
+  it('manager gets task events -> 200 array with types', async () => {
+    const taskId = await createTask('Events task');
+    await assignToWorker(taskId);
+
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}/events`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(200);
+
+    expect(Array.isArray(res.body)).toBe(true);
+    const types = res.body.map((e: { type: string }) => e.type);
+    expect(types).toContain('CREATED');
+    expect(types).toContain('ASSIGNED');
+    expect(res.body[0].actor.id).toBeDefined();
+  });
+
+  it("non-owner worker fetching another's events -> 404 TASK_NOT_FOUND", async () => {
+    const taskId = await createTask('Events other worker');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}/events`)
+      .set('X-User-Id', WORKER_2_ID)
+      .expect(404)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('TASK_NOT_FOUND');
+      });
+  });
+
+  it('manager gets task notifications -> 200 array with status', async () => {
+    const taskId = await createTask('Notifications task');
+    emailSender.failNext = false;
+    await assignToWorker(taskId);
+
+    const res = await request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}/notifications`)
+      .set('X-User-Id', MANAGER_ID)
+      .expect(200);
+
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBeGreaterThanOrEqual(1);
+    expect(res.body[0].status).toBeDefined();
+    expect(res.body[0].recipientEmail).toBeDefined();
+  });
+
+  it('worker fetching notifications -> 403 FORBIDDEN_ROLE', async () => {
+    const taskId = await createTask('Notifications worker forbidden');
+    await assignToWorker(taskId);
+
+    return request(app.getHttpServer())
+      .get(`/api/v1/tasks/${taskId}/notifications`)
+      .set('X-User-Id', WORKER_ID)
+      .expect(403)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('FORBIDDEN_ROLE');
+      });
+  });
 });

@@ -14,6 +14,7 @@ import { User } from '../users/entities/user.entity';
 import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { MyQueueQueryDto } from './dto/my-queue-query.dto';
 import { ReopenTaskDto } from './dto/reopen-task.dto';
 import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
 import { TasksService } from './tasks.service';
@@ -31,6 +32,26 @@ export class TasksController {
   @Get()
   list(@Query() query: ListTasksQueryDto, @CurrentUser() user: User) {
     return this.tasks.list(query, user);
+  }
+
+  @Get('my-queue')
+  getMyQueue(@Query() query: MyQueueQueryDto, @CurrentUser() user: User) {
+    return this.tasks.getMyQueue(query, user);
+  }
+
+  @Get(':taskId')
+  getDetail(@Param('taskId') taskId: string, @CurrentUser() user: User) {
+    return this.tasks.getDetail(taskId, user);
+  }
+
+  @Get(':taskId/events')
+  getEvents(@Param('taskId') taskId: string, @CurrentUser() user: User) {
+    return this.tasks.getEvents(taskId, user);
+  }
+
+  @Get(':taskId/notifications')
+  getNotifications(@Param('taskId') taskId: string, @CurrentUser() user: User) {
+    return this.tasks.getNotifications(taskId, user);
   }
 
   @Post(':taskId/assignment')

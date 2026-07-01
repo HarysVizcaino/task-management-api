@@ -23,19 +23,34 @@ import { UsersService } from '../users/users.service';
 import { AssignTaskDto } from './dto/assign-task.dto';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { MyQueueQueryDto } from './dto/my-queue-query.dto';
 import { ReopenTaskDto } from './dto/reopen-task.dto';
 import { UpdateTaskStatusDto } from './dto/update-task-status.dto';
 import { Task } from './entities/task.entity';
 import { TaskEvent } from './entities/task-event.entity';
 import { TaskStatus } from './enums/task-status.enum';
 import { TaskPermissionPolicy } from './services/task-permission.policy';
-import { TaskResponse, toTaskResponse } from './task.mapper';
+import {
+  EventResponse,
+  TaskDetailResponse,
+  TaskResponse,
+  toEventResponse,
+  toTaskDetailResponse,
+  toTaskResponse,
+} from './task.mapper';
 import { UUID_FORMAT } from '../common/validation/uuid.constant';
+
+const MAX_DETAIL_EVENTS = 50;
+const MAX_DETAIL_NOTIFICATIONS = 20;
 
 @Injectable()
 export class TasksService {
   constructor(
     @InjectRepository(Task) private readonly tasks: Repository<Task>,
+    @InjectRepository(TaskEvent)
+    private readonly taskEvents: Repository<TaskEvent>,
+    @InjectRepository(AssignmentNotification)
+    private readonly notifications: Repository<AssignmentNotification>,
     private readonly users: UsersService,
     private readonly dataSource: DataSource,
     private readonly notificationService: NotificationService,
@@ -109,6 +124,111 @@ export class TasksService {
       data: rows.map(toTaskResponse),
       meta: buildPaginationMeta(query.page, query.limit, totalItems),
     };
+  }
+
+  async getMyQueue(
+    query: MyQueueQueryDto,
+    actor: User,
+  ): Promise<PaginatedResponse<TaskResponse>> {
+    if (actor.isManager()) {
+      throw DomainError.forbidden('Managers use GET /tasks to list every task');
+    }
+
+    const qb = this.tasks
+      .createQueryBuilder('task')
+      .leftJoinAndSelect('task.creator', 'creator')
+      .leftJoinAndSelect('task.assignee', 'assignee')
+      .where('task.assigneeId = :assigneeId', { assigneeId: actor.id });
+
+    if (query.status) {
+      qb.andWhere('task.status = :status', { status: query.status });
+    } else {
+      qb.andWhere('task.status IN (:...statuses)', {
+        statuses: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS],
+      });
+    }
+
+    qb.orderBy('task.assignedAt', 'DESC')
+      .skip((query.page - 1) * query.limit)
+      .take(query.limit);
+
+    const [rows, totalItems] = await qb.getManyAndCount();
+
+    return {
+      data: rows.map(toTaskResponse),
+      meta: buildPaginationMeta(query.page, query.limit, totalItems),
+    };
+  }
+
+  async getDetail(taskId: string, actor: User): Promise<TaskDetailResponse> {
+    const task = await this.loadViewableTask(taskId, actor);
+
+    const events = await this.taskEvents.find({
+      where: { taskId: task.id },
+      relations: { actor: true },
+      order: { createdAt: 'ASC' },
+      take: MAX_DETAIL_EVENTS,
+    });
+
+    const notifications = await this.notifications.find({
+      where: { taskId: task.id },
+      order: { createdAt: 'DESC' },
+      take: MAX_DETAIL_NOTIFICATIONS,
+    });
+
+    return toTaskDetailResponse(task, events, notifications);
+  }
+
+  async getEvents(taskId: string, actor: User): Promise<EventResponse[]> {
+    const task = await this.loadViewableTask(taskId, actor);
+
+    const events = await this.taskEvents.find({
+      where: { taskId: task.id },
+      relations: { actor: true },
+      order: { createdAt: 'ASC' },
+    });
+
+    return events.map(toEventResponse);
+  }
+
+  async getNotifications(
+    taskId: string,
+    actor: User,
+  ): Promise<NotificationResponse[]> {
+    TaskPermissionPolicy.assertCanListAllTasks(actor);
+
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    const task = await this.tasks.findOne({ where: { id: taskId } });
+    if (!task) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    const notifications = await this.notifications.find({
+      where: { taskId: task.id },
+      order: { createdAt: 'DESC' },
+    });
+
+    return notifications.map(toNotificationResponse);
+  }
+
+  private async loadViewableTask(taskId: string, actor: User): Promise<Task> {
+    if (!UUID_FORMAT.test(taskId)) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    const task = await this.tasks.findOne({
+      where: { id: taskId },
+      relations: { creator: true, assignee: true },
+    });
+    if (!task) {
+      throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
+    }
+
+    TaskPermissionPolicy.assertCanViewTask(actor, task);
+    return task;
   }
 
   async assign(
