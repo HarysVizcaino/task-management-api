@@ -4,6 +4,10 @@ import request from 'supertest';
 import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
+import { AssignmentNotification } from './../src/notifications/entities/assignment-notification.entity';
+import { NotificationStatus } from './../src/notifications/enums/notification-status.enum';
+import { EMAIL_SENDER } from './../src/notifications/services/email-sender.interface';
+import { InMemoryEmailSender } from './../src/notifications/services/in-memory-email-sender.service';
 import { TaskEvent } from './../src/tasks/entities/task-event.entity';
 import { Task } from './../src/tasks/entities/task.entity';
 import { TaskEventType } from './../src/tasks/enums/task-event-type.enum';
@@ -18,6 +22,7 @@ const WORKER_2_ID = '33333333-3333-3333-3333-333333333333';
 describe('Tasks (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
+  let emailSender: InMemoryEmailSender;
   let workerTaskId: string;
   const createdTaskIds: string[] = [];
 
@@ -32,9 +37,14 @@ describe('Tasks (e2e)', () => {
   };
 
   beforeAll(async () => {
+    emailSender = new InMemoryEmailSender();
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(EMAIL_SENDER)
+      .useValue(emailSender)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
@@ -92,6 +102,9 @@ describe('Tasks (e2e)', () => {
 
   afterAll(async () => {
     const allTaskIds = [workerTaskId, ...createdTaskIds];
+    await dataSource
+      .getRepository(AssignmentNotification)
+      .delete({ taskId: In(allTaskIds) });
     await dataSource
       .getRepository(TaskEvent)
       .delete({ taskId: In(allTaskIds) });
@@ -173,8 +186,10 @@ describe('Tasks (e2e)', () => {
       });
   });
 
-  it('manager assigns an UNASSIGNED task to a worker -> 200 ASSIGNED', async () => {
+  it('manager assigns an UNASSIGNED task to a worker -> 200 ASSIGNED + notification SENT', async () => {
     const taskId = await createTask('Assignable task');
+    emailSender.failNext = false;
+    const before = emailSender.sent.length;
 
     const res = await request(app.getHttpServer())
       .post(`/api/v1/tasks/${taskId}/assignment`)
@@ -186,11 +201,45 @@ describe('Tasks (e2e)', () => {
     expect(res.body.task.assignee.id).toBe(WORKER_ID);
     expect(res.body.task.version).toBe(2);
 
+    expect(res.body.notification.status).toBe('SENT');
+    expect(res.body.notification.recipientEmail).toBe(
+      'noah.worker@example.com',
+    );
+    expect(res.body.notification.providerMessageId).toBeDefined();
+    expect(res.body.notification.sentAt).toBeDefined();
+
+    expect(emailSender.sent.length).toBe(before + 1);
+    expect(emailSender.sent[emailSender.sent.length - 1].to).toBe(
+      'noah.worker@example.com',
+    );
+
     const events = await dataSource.getRepository(TaskEvent).find({
       where: { taskId, type: TaskEventType.ASSIGNED },
     });
     expect(events.length).toBe(1);
     expect(events[0].toAssigneeId).toBe(WORKER_ID);
+  });
+
+  it('email failure -> assignment still 200 ASSIGNED with notification FAILED (not 502)', async () => {
+    const taskId = await createTask('Email fails on assign');
+    emailSender.failNext = true;
+
+    const res = await request(app.getHttpServer())
+      .post(`/api/v1/tasks/${taskId}/assignment`)
+      .set('X-User-Id', MANAGER_ID)
+      .send({ assigneeId: WORKER_ID, expectedVersion: 1 })
+      .expect(200);
+
+    expect(res.body.task.status).toBe('ASSIGNED');
+    expect(res.body.notification.status).toBe('FAILED');
+    expect(res.body.notification.failureReason).toBeDefined();
+
+    const persisted = await dataSource
+      .getRepository(AssignmentNotification)
+      .find({ where: { taskId } });
+    expect(persisted.length).toBe(1);
+    expect(persisted[0].status).toBe(NotificationStatus.FAILED);
+    expect(persisted[0].failureReason).toBeTruthy();
   });
 
   it('worker cannot assign -> 403 FORBIDDEN_ROLE', async () => {

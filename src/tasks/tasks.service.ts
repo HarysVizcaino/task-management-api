@@ -11,6 +11,13 @@ import {
   buildPaginationMeta,
   PaginatedResponse,
 } from '../common/pagination/paginated-response';
+import { AssignmentNotification } from '../notifications/entities/assignment-notification.entity';
+import { NotificationStatus } from '../notifications/enums/notification-status.enum';
+import {
+  NotificationResponse,
+  toNotificationResponse,
+} from '../notifications/notification.mapper';
+import { NotificationService } from '../notifications/services/notification.service';
 import { User } from '../users/entities/user.entity';
 import { UsersService } from '../users/users.service';
 import { AssignTaskDto } from './dto/assign-task.dto';
@@ -29,6 +36,7 @@ export class TasksService {
     @InjectRepository(Task) private readonly tasks: Repository<Task>,
     private readonly users: UsersService,
     private readonly dataSource: DataSource,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async create(dto: CreateTaskDto, actor: User): Promise<TaskResponse> {
@@ -105,7 +113,7 @@ export class TasksService {
     taskId: string,
     dto: AssignTaskDto,
     actor: User,
-  ): Promise<{ task: TaskResponse }> {
+  ): Promise<{ task: TaskResponse; notification: NotificationResponse }> {
     if (!UUID_FORMAT.test(taskId)) {
       throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
     }
@@ -117,41 +125,70 @@ export class TasksService {
       throw DomainError.notFound(ErrorCode.USER_NOT_FOUND, 'User not found');
     }
 
-    const savedId = await this.dataSource.transaction(async (manager) => {
-      const task = await manager.findOne(Task, { where: { id: taskId } });
-      if (!task) {
-        throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
-      }
+    const { taskId: savedId, notificationId } =
+      await this.dataSource.transaction(async (manager) => {
+        const task = await manager.findOne(Task, { where: { id: taskId } });
+        if (!task) {
+          throw DomainError.notFound(
+            ErrorCode.TASK_NOT_FOUND,
+            'Task not found',
+          );
+        }
 
-      if (task.version !== dto.expectedVersion) {
-        throw DomainError.conflict(
-          ErrorCode.CONCURRENT_UPDATE,
-          'Task was modified by another request; reload and retry',
-        );
-      }
-
-      const event = task.assignTo(assignee, actor);
-
-      try {
-        await manager.save(task);
-      } catch (error) {
-        if (error instanceof OptimisticLockVersionMismatchError) {
+        if (task.version !== dto.expectedVersion) {
           throw DomainError.conflict(
             ErrorCode.CONCURRENT_UPDATE,
             'Task was modified by another request; reload and retry',
           );
         }
-        throw error;
-      }
-      await manager.save(event);
 
-      return task.id;
-    });
+        const event = task.assignTo(assignee, actor);
+
+        try {
+          await manager.save(task);
+        } catch (error) {
+          if (error instanceof OptimisticLockVersionMismatchError) {
+            throw DomainError.conflict(
+              ErrorCode.CONCURRENT_UPDATE,
+              'Task was modified by another request; reload and retry',
+            );
+          }
+          throw error;
+        }
+        await manager.save(event);
+
+        const notification = await manager.save(
+          manager.create(AssignmentNotification, {
+            taskId: task.id,
+            assigneeId: assignee.id,
+            recipientEmail: assignee.email,
+            status: NotificationStatus.PENDING,
+          }),
+        );
+
+        return { taskId: task.id, notificationId: notification.id };
+      });
 
     const withRelations = await this.tasks.findOneOrFail({
       where: { id: savedId },
       relations: { creator: true, assignee: true },
     });
-    return { task: toTaskResponse(withRelations) };
+
+    const notification = await this.dataSource
+      .getRepository(AssignmentNotification)
+      .findOneOrFail({ where: { id: notificationId } });
+
+    const settled = await this.notificationService.dispatch(notification, {
+      to: assignee.email,
+      assigneeName: assignee.name,
+      taskId: savedId,
+      taskTitle: withRelations.title,
+      assignedByName: actor.name,
+    });
+
+    return {
+      task: toTaskResponse(withRelations),
+      notification: toNotificationResponse(settled),
+    };
   }
 }
