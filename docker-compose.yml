@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: eagleview_postgres
+    restart: unless-stopped
+    ports:
+      # Puerto host parametrizable (default 5432). Sobrescribe DATABASE_PORT en .env
+      # si 5432 ya esta ocupado en tu maquina. El puerto interno del contenedor es fijo.
+      - '${DATABASE_PORT:-5432}:5432'
+    environment:
+      POSTGRES_USER: eagleview
+      POSTGRES_PASSWORD: eagleview
+      POSTGRES_DB: eagleview_tasks
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U eagleview -d eagleview_tasks']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: eagleview_mailpit
+    restart: unless-stopped
+    ports:
+      - '1025:1025' # SMTP real
+      - '8025:8025' # UI web para inspeccionar el correo entregado
+
+volumes:
+  postgres_data:
