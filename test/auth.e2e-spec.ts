@@ -1,9 +1,9 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module';
-import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
+import { configureApp } from './../src/app.setup';
 import { User } from './../src/users/entities/user.entity';
 import { UserRole } from './../src/users/enums/user-role.enum';
 
@@ -17,16 +17,7 @@ describe('RequestUserMiddleware (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalFilters(new HttpExceptionFilter());
+    app = configureApp(moduleFixture.createNestApplication());
     await app.init();
 
     await app.get(DataSource).getRepository(User).upsert(

@@ -1,10 +1,10 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module';
+import { configureApp } from './../src/app.setup';
 import { ErrorCode } from './../src/common/errors/error-code.enum';
-import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
 import { AssignmentNotification } from './../src/notifications/entities/assignment-notification.entity';
 import { NotificationStatus } from './../src/notifications/enums/notification-status.enum';
 import { EMAIL_SENDER } from './../src/notifications/services/email-sender.interface';
@@ -48,16 +48,7 @@ describe('Tasks (e2e)', () => {
       .useValue(emailSender)
       .compile();
 
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalFilters(new HttpExceptionFilter());
+    app = configureApp(moduleFixture.createNestApplication());
     await app.init();
 
     dataSource = app.get(DataSource);

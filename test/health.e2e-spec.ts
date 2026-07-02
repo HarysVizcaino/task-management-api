@@ -1,8 +1,8 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from './../src/app.module';
-import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
+import { configureApp } from './../src/app.setup';
 import { EMAIL_SENDER } from './../src/notifications/services/email-sender.interface';
 import { InMemoryEmailSender } from './../src/notifications/services/in-memory-email-sender.service';
 
@@ -17,16 +17,7 @@ describe('Health (e2e)', () => {
       .useClass(InMemoryEmailSender)
       .compile();
 
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
-    app.useGlobalPipes(
-      new ValidationPipe({
-        whitelist: true,
-        transform: true,
-        forbidNonWhitelisted: true,
-      }),
-    );
-    app.useGlobalFilters(new HttpExceptionFilter());
+    app = configureApp(moduleFixture.createNestApplication());
     await app.init();
   });
 
