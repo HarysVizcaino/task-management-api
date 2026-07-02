@@ -2,6 +2,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   ManyToOne,
   OneToMany,
@@ -27,9 +28,11 @@ export class Task {
   @Column({ type: 'text', nullable: true })
   description: string | null;
 
+  @Index()
   @Column({ type: 'enum', enum: TaskStatus, default: TaskStatus.UNASSIGNED })
   status: TaskStatus;
 
+  @Index()
   @Column('uuid')
   creatorId: string;
 
@@ -37,6 +40,7 @@ export class Task {
   @JoinColumn({ name: 'creatorId' })
   creator: User;
 
+  @Index()
   @Column('uuid', { nullable: true })
   assigneeId: string | null;
 
@@ -50,7 +54,7 @@ export class Task {
   @Column({ type: 'timestamptz', nullable: true })
   completedAt: Date | null;
 
-  @VersionColumn()
+  @VersionColumn({ default: 1 })
   version: number;
 
   @OneToMany(() => TaskEvent, (event) => event.task)
