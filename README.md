@@ -189,6 +189,8 @@ Every mutating endpoint (`assignment`, `status`, `reopen`) requires `expectedVer
 
 A worker reading **another worker's task by id** gets `404 TASK_NOT_FOUND` (not `403`), so the API doesn't reveal that the task exists. Pure role gates (e.g. a worker calling a manager-only list) return `403 FORBIDDEN_ROLE`.
 
+Existence-hiding applies to **reads** (discovery). Mutations by a non-assignee return `403`: a caller can only mutate with a valid task id *and* its current `version`, so at that point existence is not the secret being protected — the actionable feedback ("you are not allowed to do this") is.
+
 ### 5. `resend` is the one place email failure *is* an error
 
 Unlike assignment, the resend endpoint's *sole purpose* is delivery. On success it returns `200` with the `SENT` notification; if delivery fails again it persists the `FAILED` trace and returns `502 EMAIL_DELIVERY_FAILED`. This asymmetry is intentional and matches the semantics of each operation.
