@@ -1,10 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  DataSource,
-  OptimisticLockVersionMismatchError,
-  Repository,
-} from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { DomainError } from '../common/errors/domain-error';
 import { ErrorCode } from '../common/errors/error-code.enum';
 import {
@@ -249,7 +245,10 @@ export class TasksService {
 
     const { taskId: savedId, notificationId } =
       await this.dataSource.transaction(async (manager) => {
-        const task = await manager.findOne(Task, { where: { id: taskId } });
+        const task = await manager.findOne(Task, {
+          where: { id: taskId },
+          lock: { mode: 'pessimistic_write' },
+        });
         if (!task) {
           throw DomainError.notFound(
             ErrorCode.TASK_NOT_FOUND,
@@ -266,17 +265,7 @@ export class TasksService {
 
         const event = task.assignTo(assignee, actor);
 
-        try {
-          await manager.save(task);
-        } catch (error) {
-          if (error instanceof OptimisticLockVersionMismatchError) {
-            throw DomainError.conflict(
-              ErrorCode.CONCURRENT_UPDATE,
-              'Task was modified by another request; reload and retry',
-            );
-          }
-          throw error;
-        }
+        await manager.save(task);
         await manager.save(event);
 
         const notification = await manager.save(
@@ -324,7 +313,10 @@ export class TasksService {
     }
 
     return this.dataSource.transaction(async (manager) => {
-      const task = await manager.findOne(Task, { where: { id: taskId } });
+      const task = await manager.findOne(Task, {
+        where: { id: taskId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!task) {
         throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
       }
@@ -338,17 +330,7 @@ export class TasksService {
 
       const event = task.changeStatus(dto.status, actor);
 
-      try {
-        await manager.save(task);
-      } catch (error) {
-        if (error instanceof OptimisticLockVersionMismatchError) {
-          throw DomainError.conflict(
-            ErrorCode.CONCURRENT_UPDATE,
-            'Task was modified by another request; reload and retry',
-          );
-        }
-        throw error;
-      }
+      await manager.save(task);
       await manager.save(event);
 
       return {
@@ -370,7 +352,10 @@ export class TasksService {
     }
 
     const savedId = await this.dataSource.transaction(async (manager) => {
-      const task = await manager.findOne(Task, { where: { id: taskId } });
+      const task = await manager.findOne(Task, {
+        where: { id: taskId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!task) {
         throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
       }
@@ -384,17 +369,7 @@ export class TasksService {
 
       const event = task.reopen(actor, dto.reason);
 
-      try {
-        await manager.save(task);
-      } catch (error) {
-        if (error instanceof OptimisticLockVersionMismatchError) {
-          throw DomainError.conflict(
-            ErrorCode.CONCURRENT_UPDATE,
-            'Task was modified by another request; reload and retry',
-          );
-        }
-        throw error;
-      }
+      await manager.save(task);
       await manager.save(event);
 
       return task.id;

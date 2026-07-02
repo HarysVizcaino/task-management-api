@@ -29,7 +29,7 @@ Backend only. No frontend, no real login/signup, no multi-tenancy.
 ## Stack
 
 - **NestJS + TypeScript** — clear module boundaries and a natural home for domain methods, policies, and DI.
-- **PostgreSQL + TypeORM** — relational data, migrations, and behavior encapsulated on entities. Optimistic locking via a version column.
+- **PostgreSQL + TypeORM** — relational data, migrations, and behavior encapsulated on entities. Concurrency control via a version column checked under a row lock.
 - **Nodemailer + SMTP** — real email at runtime. Local review uses **Mailpit**, a real SMTP server with a web inbox (not a mock).
 - **class-validator / class-transformer** — DTO validation.
 - **Jest + Supertest** — unit tests for the domain/policies and e2e tests for permissions, the workflow, and concurrency.
@@ -178,12 +178,12 @@ A failed SMTP send is a **notification state**, not an operation error — there
 
 ### 3. Optimistic locking is mandatory on Task mutations
 
-Every mutating endpoint (`assignment`, `status`, `reopen`) requires `expectedVersion` in the body. The check is two-layered:
+Every mutating endpoint (`assignment`, `status`, `reopen`) requires `expectedVersion` in the body. The guarantee is enforced in two steps inside the mutation's transaction:
 
-- A deterministic compare of the loaded `version` against `expectedVersion` → `409 CONCURRENT_UPDATE` for a stale client.
-- A version-column-guarded write (TypeORM `@VersionColumn`) that catches true races between two concurrent writers → also `409 CONCURRENT_UPDATE`.
+- The task row is loaded with a row lock (`SELECT … FOR UPDATE`), so concurrent writers serialize on the row instead of racing.
+- The locked row's `version` is compared against `expectedVersion` → `409 CONCURRENT_UPDATE`. Because the compare happens under the lock, it rejects both stale clients and true races: the losing writer re-reads the winner's committed version and fails the compare.
 
-`version` is exposed on every task response; a missing `expectedVersion` is a `400`.
+`version` is exposed on every task response; a missing `expectedVersion` is a `400`. This is covered by a deterministic race test (an in-flight concurrent transaction holds the row while a second write with the now-stale version is attempted).
 
 ### 4. 404 vs 403 — don't leak existence
 
@@ -239,7 +239,7 @@ npm test          # unit: TaskTransitionPolicy, TaskPermissionPolicy, Task entit
 npm run test:e2e  # e2e (Supertest): auth, create/list, assign + notifications, status, reopen, reads, resend, concurrency, health
 ```
 
-Unit tests cover the state machine, permissions, and the never-fail-on-email behavior. e2e tests cover the critical paths, including a stale-`expectedVersion` write returning `409 CONCURRENT_UPDATE` and an email failure that still returns `200` with `notification.status = FAILED`. e2e injects the fake `EmailSender`; the runtime path still uses real SMTP.
+Unit tests cover the state machine, permissions, and the never-fail-on-email behavior. e2e tests cover the critical paths, including a stale-`expectedVersion` write returning `409 CONCURRENT_UPDATE`, a deterministic true-race test where a write that lost to an in-flight concurrent update maps to `CONCURRENT_UPDATE` without landing, and an email failure that still returns `200` with `notification.status = FAILED`. e2e injects the fake `EmailSender`; the runtime path still uses real SMTP.
 
 ---
 

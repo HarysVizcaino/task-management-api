@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource, In } from 'typeorm';
 import { AppModule } from './../src/app.module';
+import { ErrorCode } from './../src/common/errors/error-code.enum';
 import { HttpExceptionFilter } from './../src/common/errors/http-exception.filter';
 import { AssignmentNotification } from './../src/notifications/entities/assignment-notification.entity';
 import { NotificationStatus } from './../src/notifications/enums/notification-status.enum';
@@ -12,6 +13,7 @@ import { TaskEvent } from './../src/tasks/entities/task-event.entity';
 import { Task } from './../src/tasks/entities/task.entity';
 import { TaskEventType } from './../src/tasks/enums/task-event-type.enum';
 import { TaskStatus } from './../src/tasks/enums/task-status.enum';
+import { TasksService } from './../src/tasks/tasks.service';
 import { User } from './../src/users/entities/user.entity';
 import { UserRole } from './../src/users/enums/user-role.enum';
 
@@ -622,6 +624,51 @@ describe('Tasks (e2e)', () => {
       .expect((res) => {
         expect(res.body.error.code).toBe('CONCURRENT_UPDATE');
       });
+  });
+
+  it('a write racing an in-flight concurrent update -> CONCURRENT_UPDATE, stale write never lands', async () => {
+    const taskId = await createTask('True concurrency race');
+    const assignedVersion = await assignToWorker(taskId);
+    const version = await advanceStatus(taskId, 'IN_PROGRESS', assignedVersion);
+
+    const tasksService = app.get(TasksService);
+    const worker = await dataSource
+      .getRepository(User)
+      .findOneOrFail({ where: { id: WORKER_ID } });
+
+    const concurrentWriter = dataSource.createQueryRunner();
+    await concurrentWriter.connect();
+    await concurrentWriter.startTransaction();
+    try {
+      await concurrentWriter.manager.increment(
+        Task,
+        { id: taskId },
+        'version',
+        1,
+      );
+
+      const racingComplete = tasksService.updateStatus(
+        taskId,
+        { status: TaskStatus.COMPLETED, expectedVersion: version },
+        worker,
+      );
+      const assertion = expect(racingComplete).rejects.toMatchObject({
+        code: ErrorCode.CONCURRENT_UPDATE,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await concurrentWriter.commitTransaction();
+
+      await assertion;
+    } finally {
+      await concurrentWriter.release();
+    }
+
+    const persisted = await dataSource
+      .getRepository(Task)
+      .findOneOrFail({ where: { id: taskId } });
+    expect(persisted.status).toBe(TaskStatus.IN_PROGRESS);
+    expect(persisted.version).toBe(version + 1);
   });
 
   it('worker my-queue includes their assigned in-flight tasks', async () => {
