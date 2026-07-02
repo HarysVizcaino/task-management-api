@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AssignmentNotification } from '../entities/assignment-notification.entity';
 import { NotificationStatus } from '../enums/notification-status.enum';
 import { AssignmentEmailInput } from './email-sender.interface';
@@ -57,5 +58,32 @@ describe('NotificationService', () => {
     expect(settled.sentAt).toBeNull();
     expect(settled.providerMessageId).toBeNull();
     expect(repo.save).toHaveBeenCalledWith(settled);
+  });
+
+  it('logs a warning with the notification context when the sender throws', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    emailSender.failNext = true;
+
+    await service.dispatch(newNotification(), input);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0][0]);
+    expect(message).toContain('notif-1');
+    expect(message).toContain('task-1');
+    expect(message).toContain('Simulated SMTP failure');
+    warn.mockRestore();
+  });
+
+  it('does not log a warning when the sender resolves', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    await service.dispatch(newNotification(), input);
+
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

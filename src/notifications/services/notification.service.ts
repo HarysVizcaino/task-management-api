@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AssignmentNotification } from '../entities/assignment-notification.entity';
@@ -8,6 +8,8 @@ import type { EmailSender } from './email-sender.interface';
 
 @Injectable()
 export class NotificationService {
+  private readonly logger = new Logger(NotificationService.name);
+
   constructor(
     @InjectRepository(AssignmentNotification)
     private readonly notifications: Repository<AssignmentNotification>,
@@ -28,6 +30,9 @@ export class NotificationService {
       notification.status = NotificationStatus.FAILED;
       notification.failureReason =
         error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Notification ${notification.id} for task ${notification.taskId} failed to send to ${notification.recipientEmail}: ${notification.failureReason}`,
+      );
     }
 
     return this.notifications.save(notification);
