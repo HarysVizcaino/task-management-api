@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { RequestWithId } from '../observability/request-id.middleware';
 import { DomainError } from './domain-error';
 import { ErrorCode } from './error-code.enum';
 
@@ -24,13 +25,19 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
     const req = ctx.getRequest<Request>();
-    const requestId = req.header('x-request-id') ?? undefined;
+    const requestId =
+      (req as Partial<RequestWithId>).requestId ??
+      req.header('x-request-id') ??
+      undefined;
 
-    const { status, body } = this.resolve(exception);
+    const { status, body } = this.resolve(exception, requestId);
     res.status(status).json({ error: { ...body, requestId } });
   }
 
-  private resolve(exception: unknown): { status: number; body: ErrorBody } {
+  private resolve(
+    exception: unknown,
+    requestId: string | undefined,
+  ): { status: number; body: ErrorBody } {
     if (exception instanceof DomainError) {
       return {
         status: exception.getStatus(),
@@ -51,7 +58,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
 
     this.logger.error(
-      'Unhandled exception',
+      `Unhandled exception (requestId: ${requestId ?? 'none'})`,
       exception instanceof Error ? exception.stack : String(exception),
     );
     return {
