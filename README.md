@@ -72,6 +72,7 @@ npm run verify  # build + unit tests + e2e tests
 
 - API base URL: `http://localhost:3000/api/v1`
 - Health checks (unprefixed): `http://localhost:3000/health`, `/health/ready`
+- Swagger UI: `http://localhost:3000/docs` (raw OpenAPI JSON at `/docs-json`)
 - **Mailpit web inbox: http://localhost:8025** — assignment emails land here. This is the step that confirms email is real.
 
 > If port `5432` is already in use on your machine, set `DATABASE_PORT` in `.env` to a free port (the Docker Compose host binding is parameterized to match it). The container's internal port is unchanged.
