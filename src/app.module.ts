@@ -29,7 +29,7 @@ export class AppModule implements NestModule {
     consumer.apply(RequestIdMiddleware).forRoutes('{*splat}');
     consumer
       .apply(RequestUserMiddleware)
-      .exclude('health', 'health/ready')
+      .exclude('health', 'health/ready', 'docs', 'docs-json', 'docs/{*splat}')
       .forRoutes('{*splat}');
   }
 }
