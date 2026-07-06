@@ -12,6 +12,7 @@ Backend only. No frontend, no real login/signup, no multi-tenancy.
 - [Quick start](#quick-start)
 - [Simulated authentication](#simulated-authentication)
 - [API overview](#api-overview)
+- [Interactive API docs (Swagger)](#interactive-api-docs-swagger)
 - [Domain model & state machine](#domain-model--state-machine)
 - [Key design decisions](#key-design-decisions)
 - [Error contract](#error-contract)
@@ -128,6 +129,16 @@ All business endpoints are under `/api/v1` and require a valid `X-User-Id`. Heal
 | `POST`  | `/api/v1/tasks/:taskId/notifications/:notificationId/resend` | manager     | Retry a failed/pending notification                          |
 
 Every mutating task endpoint (`assignment`, `status`, `reopen`) requires an `expectedVersion` in the body — see [Optimistic locking](#3-optimistic-locking-is-mandatory-on-task-mutations). Lists are paginated (`page`, `limit`, plus filters like `status`, `assigneeId`, `creatorId`, `sortBy`, `sortOrder`).
+
+---
+
+## Interactive API docs (Swagger)
+
+With the app running, **http://localhost:3000/docs** serves an interactive Swagger UI; the raw OpenAPI document is at `/docs-json`. Both are unauthenticated, like the health probes.
+
+To call endpoints from the UI, click **Authorize** and paste a seeded user id as the `X-User-Id` value (manager: `11111111-1111-1111-1111-111111111111`). The authorization persists across page reloads.
+
+Schemas are inferred at build time by the `@nestjs/swagger` CLI plugin from the DTOs' TypeScript types and `class-validator` constraints, so the docs track the code without duplicating annotations. Error responses reference the shared [error contract](#error-contract) and name the domain error codes each endpoint can return (e.g. `CONCURRENT_UPDATE` on 409).
 
 ---
 
