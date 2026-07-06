@@ -111,7 +111,9 @@ curl -H "X-User-Id: 22222222-2222-2222-2222-222222222222" http://localhost:3000/
 
 ## API overview
 
-All business endpoints are under `/api/v1` and require a valid `X-User-Id`. Health checks are unprefixed and unauthenticated.
+All business endpoints are under `/api/v1` and require a valid `X-User-Id`. Health checks are unprefixed, unauthenticated, and version-neutral.
+
+Versioning uses NestJS URI versioning (`enableVersioning` with `defaultVersion: '1'`), so every controller serves `v1` today without per-endpoint annotations. Shipping a breaking `v2` later means adding controllers marked `version: '2'` (reusing the same services) and tagging unchanged endpoints with `@Version(['1', '2'])` — no URL or client changes for `v1`.
 
 | Method  | Path                                                         | Who         | Purpose                                                      |
 | ------- | ------------------------------------------------------------ | ----------- | ------------------------------------------------------------ |
