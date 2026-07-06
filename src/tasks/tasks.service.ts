@@ -27,9 +27,12 @@ import { TaskEvent } from './entities/task-event.entity';
 import { TaskStatus } from './enums/task-status.enum';
 import { TaskPermissionPolicy } from './services/task-permission.policy';
 import {
+  AssignTaskResponse,
   EventResponse,
+  ResendNotificationResponse,
   TaskDetailResponse,
   TaskResponse,
+  TaskStatusResponse,
   toEventResponse,
   toTaskDetailResponse,
   toTaskResponse,
@@ -231,7 +234,7 @@ export class TasksService {
     taskId: string,
     dto: AssignTaskDto,
     actor: User,
-  ): Promise<{ task: TaskResponse; notification: NotificationResponse }> {
+  ): Promise<AssignTaskResponse> {
     if (!UUID_FORMAT.test(taskId)) {
       throw DomainError.notFound(ErrorCode.TASK_NOT_FOUND, 'Task not found');
     }
@@ -386,7 +389,7 @@ export class TasksService {
     taskId: string,
     notificationId: string,
     actor: User,
-  ): Promise<{ notification: NotificationResponse }> {
+  ): Promise<ResendNotificationResponse> {
     TaskPermissionPolicy.assertCanListAllTasks(actor);
 
     if (!UUID_FORMAT.test(taskId)) {
@@ -443,11 +446,4 @@ export class TasksService {
 
     return { notification: toNotificationResponse(settled) };
   }
-}
-
-export interface TaskStatusResponse {
-  id: string;
-  status: TaskStatus;
-  version: number;
-  updatedAt: Date;
 }

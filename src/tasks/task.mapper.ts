@@ -106,6 +106,22 @@ export function toEventResponse(event: TaskEvent): EventResponse {
   return response;
 }
 
+export class TaskStatusResponse {
+  id: string;
+  status: TaskStatus;
+  version: number;
+  updatedAt: Date;
+}
+
+export class AssignTaskResponse {
+  task: TaskResponse;
+  notification: NotificationResponse;
+}
+
+export class ResendNotificationResponse {
+  notification: NotificationResponse;
+}
+
 export function toTaskDetailResponse(
   task: Task,
   events: TaskEvent[],

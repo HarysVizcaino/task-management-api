@@ -10,7 +10,7 @@
         "options": {
           "classValidatorShim": true,
           "introspectComments": false,
-          "dtoFileNameSuffix": [".dto.ts", ".mapper.ts", "paginated-response.ts"]
+          "dtoFileNameSuffix": [".dto.ts", ".mapper.ts", "-response.ts"]
         }
       }
     ]
