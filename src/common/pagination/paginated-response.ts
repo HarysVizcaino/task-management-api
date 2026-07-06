@@ -1,4 +1,4 @@
-export interface PaginationMeta {
+export class PaginationMeta {
   page: number;
   limit: number;
   totalItems: number;

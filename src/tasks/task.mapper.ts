@@ -8,12 +8,12 @@ import { Task } from './entities/task.entity';
 import { TaskEvent } from './entities/task-event.entity';
 import { TaskEventType } from './enums/task-event-type.enum';
 
-export interface TaskUserRef {
+export class TaskUserRef {
   id: string;
   name: string;
 }
 
-export interface TaskResponse {
+export class TaskResponse {
   id: string;
   title: string;
   description: string | null;
@@ -45,13 +45,13 @@ export function toTaskResponse(task: Task): TaskResponse {
   };
 }
 
-export interface TaskAssigneeDetail {
+export class TaskAssigneeDetail {
   id: string;
   name: string;
   email: string;
 }
 
-export interface EventResponse {
+export class EventResponse {
   id: string;
   type: TaskEventType;
   actor: TaskUserRef;
@@ -63,7 +63,7 @@ export interface EventResponse {
   createdAt: Date;
 }
 
-export interface TaskDetailResponse {
+export class TaskDetailResponse {
   id: string;
   title: string;
   description: string | null;

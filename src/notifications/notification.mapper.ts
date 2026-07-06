@@ -1,7 +1,7 @@
 import { AssignmentNotification } from './entities/assignment-notification.entity';
 import { NotificationStatus } from './enums/notification-status.enum';
 
-export interface NotificationResponse {
+export class NotificationResponse {
   id: string;
   status: NotificationStatus;
   recipientEmail: string;
